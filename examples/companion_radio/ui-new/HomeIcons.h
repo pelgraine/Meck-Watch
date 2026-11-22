@@ -97,6 +97,22 @@ static const uint8_t icon_mic[] PROGMEM = {
 };
 #endif
 
+#if defined(MECK_HR_MONITOR)
+// Heart (heart rate, HR builds only)
+//   .###...###..
+//   #####.#####.
+//   ###########.  (x3)
+//   .#########..
+//   ..#######...
+//   ...#####....
+//   ....###.....
+//   .....#......
+static const uint8_t icon_heart[] PROGMEM = {
+  0x71,0xC0, 0xFB,0xE0, 0xFF,0xE0, 0xFF,0xE0, 0xFF,0xE0, 0x7F,0xC0,
+  0x3F,0x80, 0x1F,0x00, 0x0E,0x00, 0x04,0x00, 0x00,0x00, 0x00,0x00,
+};
+#endif
+
 // 🔔 Bell -- 7x8 status bar indicator (alarm enabled)
 // MSB-first, 1 byte per row
 #define BELL_ICON_W 7

@@ -72,6 +72,10 @@ public:
   virtual void onAdminCliResponse(const char* from_name, const char* text) {}
   virtual void onAdminTelemetryResult(const uint8_t* data, uint8_t len) {}
 
+  // Today's step count, for telemetry replies (from MyMesh). The watch UITask
+  // provides the real count; 0 where there is no step counter.
+  virtual uint32_t getTodaySteps() { return 0; }
+
   // Trace path callback (from MyMesh::onTraceRecv)
   virtual void onTraceResult(uint32_t tag, uint8_t flags, const uint8_t* path_snrs,
                              const uint8_t* path_hashes, uint8_t path_len, int8_t final_snr) {}

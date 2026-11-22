@@ -12,7 +12,7 @@
 #endif
 
 #ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "Meck v1.6.1"
+#define FIRMWARE_VERSION "Meck v1.6.2"
 #endif
 
 #if   defined(ESP32)

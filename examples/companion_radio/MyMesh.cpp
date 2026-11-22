@@ -1420,6 +1420,12 @@ uint8_t MyMesh::onContactRequest(const ContactInfo &contact, uint32_t sender_tim
         telemetry.addTemperature(TELEM_CHANNEL_SELF, temperature); // Built-in MCU Temperature
       }
 
+      // Today's step count, under the environment permission. Kept last so a
+      // reader that stops at an unknown LPP type still gets everything above.
+      if ((permissions & TELEM_PERM_ENVIRONMENT) && _ui) {
+        telemetry.addGenericSensor(TELEM_CHANNEL_SELF, (float)_ui->getTodaySteps());
+      }
+
       memcpy(reply, &sender_timestamp,
              4); // reflect sender_timestamp back in response packet (kind of like a 'tag')
 
@@ -2660,6 +2666,11 @@ void MyMesh::handleCmdFrame(size_t len) {
     }
     // query other sensors -- target specific
     sensors.querySensors(0xFF, telemetry);
+
+    // Today's step count, kept last (see onContactRequest).
+    if (_ui) {
+      telemetry.addGenericSensor(TELEM_CHANNEL_SELF, (float)_ui->getTodaySteps());
+    }
 
     int i = 0;
     out_frame[i++] = PUSH_CODE_TELEMETRY_RESPONSE;

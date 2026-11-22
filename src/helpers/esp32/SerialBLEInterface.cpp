@@ -36,6 +36,11 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
 void SerialBLEInterface::_realBegin() {
   // Create the BLE Device
   BLEDevice::init(_dev_name);
+#if defined(MECK_HR_MONITOR)
+  // HR builds: the heart rate receiver may have powered Bluetooth first, with
+  // no name; BLEDevice::init() is then a no-op, so set the name explicitly.
+  esp_ble_gap_set_device_name(_dev_name);
+#endif
   BLEDevice::setSecurityCallbacks(this);
   BLEDevice::setMTU(MAX_FRAME_SIZE);
 

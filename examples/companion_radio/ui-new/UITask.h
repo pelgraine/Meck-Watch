@@ -35,6 +35,16 @@
 // WatchMapScreen.h included in UITask.cpp and main.cpp only (PNGdec headers
 // conflict with BLE if pulled into the global include chain)
 
+// Rows in the watch home tile grid (four are visible; the rest are reached by
+// swiping down). Shared by the grid render (UITask.cpp) and the tap dispatch
+// (main.cpp). Six only where the Heart tile needs a row of its own because
+// the Voice tile already fills the slot beside Reader.
+#if defined(MECK_HR_MONITOR) && defined(MECK_WATCH_VOICE)
+  #define WATCH_TILE_ROWS 6
+#else
+  #define WATCH_TILE_ROWS 5
+#endif
+
 class UITask : public AbstractUITask {
   DisplayDriver* _display;
   SensorManager* _sensors;
@@ -99,7 +109,7 @@ class UITask : public AbstractUITask {
 #endif
   UIScreen* curr;
   bool _homeShowingTiles = false;  // Set by HomeScreen render when tile grid is visible
-  bool _tileScroll = false;      // tile page scrolled down to the hidden row
+  int _tileScroll = 0;           // hidden tile rows scrolled into view (0 = home position)
   int _tileGridVY = 44;           // Virtual Y of tile grid top (updated each render)
 #if defined(MECK_TWATCH)
   UIScreen* lock_screen;     // Lock screen (big clock + battery + unread)
@@ -128,6 +138,9 @@ class UITask : public AbstractUITask {
 #endif
 #if defined(MECK_WATCH_VOICE)
   UIScreen* watch_voice_screen = nullptr;  // Voice notes (SX1280 builds only)
+#endif
+#if defined(MECK_HR_MONITOR)
+  UIScreen* heart_screen = nullptr;        // Heart rate from a BLE monitor (HR builds only)
 #endif
   UIScreen* _screenBeforeLock = nullptr;
   bool _locked = false;
@@ -234,6 +247,9 @@ public:
 #if defined(MECK_WATCH_VOICE)
   void gotoVoiceScreen();                  // Navigate to voice notes
 #endif
+#if defined(MECK_HR_MONITOR)
+  void gotoHeartScreen();                  // Navigate to heart rate (first open starts Bluetooth)
+#endif
 #if HAS_GPS && !defined(MECK_NO_MAPS)
   void gotoMapScreen();         // Navigate to map tile screen
 #endif
@@ -273,10 +289,16 @@ public:
   bool isOnHomeScreen() const { return curr == home; }
   bool isHomeShowingTiles() const { return _homeShowingTiles; }
   void setHomeShowingTiles(bool v) { _homeShowingTiles = v; }
-  // Tile page scroll: swipe down reveals the hidden fifth row (Reader),
-  // swipe up hides it again. Cleared whenever the tile page is left.
-  bool getTileScroll() const { return _tileScroll; }
-  void setTileScroll(bool v) { _tileScroll = v; }
+  // Tile page scroll: each swipe down reveals one more hidden row (Reader,
+  // then Heart on builds with a sixth row), each swipe up hides one again.
+  // Counted in rows, clamped so the last row stops at the bottom of the
+  // four visible rows. Cleared whenever the tile page is left.
+  int  getTileScroll() const { return _tileScroll; }
+  void setTileScroll(int rows) {
+    if (rows < 0) rows = 0;
+    if (rows > WATCH_TILE_ROWS - 4) rows = WATCH_TILE_ROWS - 4;
+    _tileScroll = rows;
+  }
   int  getTileGridVY() const { return _tileGridVY; }
   void setTileGridVY(int vy) { _tileGridVY = vy; }
   bool isOnNotesScreen() const { return curr == notes_screen; }
@@ -294,6 +316,9 @@ public:
 #if defined(MECK_TWATCH)
   bool isOnStepsScreen() const { return curr == steps_screen; }
   bool isOnStepsHistoryScreen() const { return curr == steps_history_screen; }
+#endif
+#if defined(MECK_HR_MONITOR)
+  bool isOnHeartScreen() const { return curr == heart_screen; }
 #endif
 #if defined(MECK_TWATCH)
   bool isOnWatchNotesScreen() const { return curr == watch_notes_screen; }

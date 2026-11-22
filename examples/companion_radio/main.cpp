@@ -1070,9 +1070,9 @@ static void lastHeardToggleContact() {
     // swipe up tucks it away again. Horizontal swipes fall through to the
     // normal home page turning.
     if (ui_task.isOnHomeScreen() && ui_task.isHomeShowingTiles() && !horizontal) {
-      ui_task.setTileScroll(dy > 0);
+      ui_task.setTileScroll(ui_task.getTileScroll() + ((dy > 0) ? 1 : -1));
 #ifdef MECK_TOUCH_DIAG
-      Serial.printf("[TouchDiag] tileScroll set -> %d\n", (int)(dy > 0));
+      Serial.printf("[TouchDiag] tileScroll set -> %d\n", (int)ui_task.getTileScroll());
 #endif
       ui_task.forceRefresh();
       return 0;
@@ -1202,7 +1202,7 @@ static void lastHeardToggleContact() {
       const int W = display.width();                       // logical width (120)
       int rvx = vx * W / 128;
       int rvy = vy * W / 128;
-      const int cols = 2, rows = 5;   // includes the hidden Reader row
+      const int cols = 2, rows = WATCH_TILE_ROWS;   // includes the hidden rows
       const int tileW = 56, tileH = 24, gapX = 4, gapY = 2;
       const int gridW = tileW * cols + gapX * (cols - 1);  // 116
       const int gridX = (W - gridW) / 2;                   // 2
@@ -1210,9 +1210,10 @@ static void lastHeardToggleContact() {
       if (rvx >= gridX && rvx < gridX + gridW &&
           rvy >= gridY && rvy < gridY + rows * (tileH + gapY)) {
         int col = (rvx - gridX) / (tileW + gapX);  if (col > 1) col = 1;
-        // Scrolled: row 0 sits above the visible grid; ignore taps there.
-        if (ui_task.getTileScroll() && rvy < gridY + (tileH + gapY)) return 0;
-        int row = (rvy - gridY) / (tileH + gapY);  if (row > 4) row = 4;
+        // Scrolled: the first getTileScroll() rows sit above the visible grid;
+        // ignore taps there.
+        if (rvy < gridY + ui_task.getTileScroll() * (tileH + gapY)) return 0;
+        int row = (rvy - gridY) / (tileH + gapY);  if (row > rows - 1) row = rows - 1;
         if (row == 0 && col == 0) { ui_task.openTWatchPicker(); return 0; }
         if (row == 0 && col == 1) { ui_task.gotoContactsScreen();      return 0; }
         if (row == 1 && col == 0) { ui_task.gotoSettingsScreen();      return 0; }
@@ -1240,11 +1241,28 @@ static void lastHeardToggleContact() {
           if (ui_task.getTileScroll() && col == 0) { ui_task.gotoTextReader(); }
 #if defined(MECK_WATCH_VOICE)
           if (ui_task.getTileScroll() && col == 1) { ui_task.gotoVoiceScreen(); }
+#elif defined(MECK_HR_MONITOR)
+          if (ui_task.getTileScroll() && col == 1) { ui_task.gotoHeartScreen(); }
 #endif
           return 0;
         }
+#if defined(MECK_HR_MONITOR) && defined(MECK_WATCH_VOICE)
+        // Hidden sixth row (Heart) -- only reachable after a second swipe down.
+        if (row == 5) {
+          if (ui_task.getTileScroll() >= 2 && col == 0) { ui_task.gotoHeartScreen(); }
+          return 0;
+        }
+#endif
       }
       return 0;  // consume long-press on the tile page
+    }
+#endif
+#if defined(MECK_HR_MONITOR)
+    // Heart screen: long press stops heart rate, or starts it again once
+    // stopped. Its own key, so taps and the PWR key (both KEY_ENTER) still
+    // just go home.
+    if (ui_task.isOnHeartScreen()) {
+      return 'h';
     }
 #endif
 #if defined(MECK_TWATCH)

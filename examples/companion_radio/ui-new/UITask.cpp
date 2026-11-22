@@ -67,6 +67,9 @@
 #if defined(MECK_WATCH_VOICE)
 #include "WatchVoiceScreen.h"   // After UITask.h -- needs NodePrefs
 #endif
+#if defined(MECK_HR_MONITOR)
+#include "WatchHeartRate.h"     // BLE heart rate receiver (HR builds only)
+#endif
 #ifdef TWATCH_COMPOSE_ENABLED
 #include "TWatchComposeScreens.h"
 #endif
@@ -384,7 +387,7 @@ public:
     // of every render, and wiping the scroll with it erases a swipe before the
     // grid ever draws (the v1.5 hidden-row bug). Clear it only when the home
     // view has actually moved off the tile page.
-    if (_page != HomePage::FIRST) _task->setTileScroll(false);
+    if (_page != HomePage::FIRST) _task->setTileScroll(0);
 #endif
 
     // Power off: full-screen message, no header
@@ -456,6 +459,24 @@ public:
       display.setColor(DisplayDriver::BLUE);
       lcd->printSmallFont(numX, HOME_HDR_Y, numbuf);
 
+      // Left edge of whatever sits to the right of the clock.
+      int clockLimitX = numX;
+#if defined(MECK_HR_MONITOR)
+      // Heart rate (red), to the left of the unread count, only while a
+      // monitor is connected and sending readings.
+      {
+        int bpm = WatchHR::bpm();
+        if (bpm > 0) {
+          char hrbuf[6];
+          sprintf(hrbuf, "%d", bpm);
+          int hrX = numX - lcd->smallTextWidth(hrbuf) - 3;
+          lcd->setRawColor(0xF800);
+          lcd->printSmallFont(hrX, HOME_HDR_Y, hrbuf);
+          clockLimitX = hrX;
+        }
+      }
+#endif
+
       // Clock (white), to the left of the unread count, when time is valid.
       uint32_t now = _rtc->getCurrentTime();
       if (now > 1700000000) {  // valid timestamp (after ~Nov 2023)
@@ -472,7 +493,17 @@ public:
         // that would run into the unread count, hide the clock instead.
         int nameEndX = lcd->smallTextWidth(filtered_name) + 3;
         if (clockX < nameEndX) clockX = nameEndX;
-        if (clockX + lcd->smallTextWidth(timeBuf) + 3 <= numX) {
+#if defined(MECK_HR_MONITOR)
+        // Heart rate showing: nudge the clock left to clear it when there is
+        // room after the name.
+        {
+          int clockW = lcd->smallTextWidth(timeBuf);
+          if (clockX + clockW + 3 > clockLimitX && clockLimitX - clockW - 3 >= nameEndX) {
+            clockX = clockLimitX - clockW - 3;
+          }
+        }
+#endif
+        if (clockX + lcd->smallTextWidth(timeBuf) + 3 <= clockLimitX) {
           display.setColor(DisplayDriver::LIGHT);
           lcd->printSmallFont(clockX, HOME_HDR_Y, timeBuf);
         }
@@ -566,7 +597,7 @@ public:
       // setRawColor() pushes exact RGB565 past the Color enum + watch grey remap.
       {
         struct Tile { const uint8_t* icon; const char* label; uint16_t color; };
-        const Tile tiles[5][2] = {   // row 4 hidden until swiped down
+        const Tile tiles[WATCH_TILE_ROWS][2] = {   // rows 4+ hidden until swiped down
           { {icon_envelope, "Messages", 0x0CB1}, {icon_people,  "Contacts", 0xCAA0} },
           { {icon_gear,     "Settings", 0x0560}, {icon_search,  "Discover", 0xF81F} },
 #if defined(LILYGO_TWATCH_S3) || defined(MECK_NO_MAPS)
@@ -581,13 +612,19 @@ public:
           // the Voice tile.
 #if defined(MECK_WATCH_VOICE)
           { {icon_book,     "Reader",   0x780F}, {icon_mic,     "Voice",    0xFD20} },
+#elif defined(MECK_HR_MONITOR)
+          { {icon_book,     "Reader",   0x780F}, {icon_heart,   "Heart",    0xFAD1} },
 #else
           { {icon_book,     "Reader",   0x780F}, {nullptr,      "",         0x0000} },
+#endif
+#if defined(MECK_HR_MONITOR) && defined(MECK_WATCH_VOICE)
+          // Hidden sixth row (HR + Voice builds): a second swipe down reveals it.
+          { {icon_heart,    "Heart",    0xFAD1}, {nullptr,      "",         0x0000} },
 #endif
         };
         const uint16_t TILE_FILL = 0x18C5;   // dark navy
 
-        const int cols = 2, rows = 5;   // row 4 hidden until swiped down
+        const int cols = 2, rows = WATCH_TILE_ROWS;   // rows 4+ hidden until swiped down
         const int tileW = 56, tileH = 24, gapX = 4, gapY = 2;
         const int gridW = tileW * cols + gapX * (cols - 1);
         const int gridX = (display.width() - gridW) / 2;
@@ -596,7 +633,7 @@ public:
         // grid's home position are skipped (the header stays clean). The
         // recorded VY keeps main.cpp's tap dispatch aligned automatically.
         const int gridTop = y + 2;
-        const int gridY = gridTop - (_task->getTileScroll() ? (tileH + gapY) : 0);
+        const int gridY = gridTop - _task->getTileScroll() * (tileH + gapY);
         _task->setTileGridVY(gridY);
 #ifdef MECK_TOUCH_DIAG
         Serial.printf("[TouchDiag] tiles render scroll=%d gridTop=%d gridY=%d rows=%d\n",
@@ -1378,6 +1415,60 @@ public:
   }
 };
 
+#if defined(MECK_HR_MONITOR)
+// Heart rate: the latest reading from a Bluetooth heart rate monitor as one
+// big red number, with a status line underneath. A long-press (the 'h' key from
+// main.cpp) stops the receiver, or starts it again once stopped. Any other input
+// returns home; a running receiver keeps going, so the reading stays in the
+// home header.
+class HeartRateScreen : public UIScreen {
+  UITask* _task;
+public:
+  HeartRateScreen(UITask* task) : _task(task) { }
+
+  int render(DisplayDriver& display) override {
+    LGFXDisplay* lcd = (LGFXDisplay*)&display;
+    char buf[8];
+    int bpm = WatchHR::bpm();
+    if (bpm > 0) snprintf(buf, sizeof(buf), "%d", bpm);
+    else         strcpy(buf, "--");
+    lcd->setRawColor(0xF800);
+    lcd->printClockFont(display.width() / 2, display.height() / 2 - 18, buf);
+
+    display.setColor(DisplayDriver::LIGHT);
+    display.setTextSize(1);
+    if (WatchHR::isStopped()) {
+      display.drawTextCentered(display.width() / 2, display.height() - 28, "Stopped");
+      display.drawTextCentered(display.width() / 2, display.height() - 16, "Hold to start");
+      return 1000;
+    }
+    const char* status = "";
+    switch (WatchHR::state()) {
+      case WatchHR::HR_OFF:        status = "Starting";   break;
+      case WatchHR::HR_SCANNING:   status = "Searching";  break;
+      case WatchHR::HR_CONNECTING: status = "Connecting"; break;
+      case WatchHR::HR_CONNECTED:  status = WatchHR::deviceName(); break;
+      case WatchHR::HR_LOST:       status = "Signal lost"; break;
+      case WatchHR::HR_STOPPED:    status = "Stopped";    break;
+    }
+    display.drawTextCentered(display.width() / 2, display.height() - 28, "bpm");
+    display.drawTextCentered(display.width() / 2, display.height() - 16, status);
+    return 1000;
+  }
+
+  bool handleInput(char c) override {
+    if (c == 'h') {   // long-press: stop, or start again once stopped
+      if (WatchHR::isStopped()) WatchHR::resume();
+      else                      WatchHR::stop();
+      _task->forceRefresh();
+      return true;
+    }
+    _task->gotoHomeScreen();
+    return true;
+  }
+};
+#endif
+
 // Steps history: today plus the previous six days, as labelled bars. Reached by
 // long-pressing the steps screen. Any input returns to the steps screen.
 class StepsHistoryScreen : public UIScreen {
@@ -1548,6 +1639,10 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   // Created at boot so incoming voice notes are received before the screen
   // is ever opened. Its notes live under /voice on the same LittleFS.
   watch_voice_screen = new WatchVoiceScreen(this, &rtc_clock, node_prefs);
+#endif
+#if defined(MECK_HR_MONITOR)
+  // Screen only: Bluetooth stays off until the Heart tile is first opened.
+  heart_screen = new HeartRateScreen(this);
 #endif
 #ifdef TWATCH_COMPOSE_ENABLED
   tw_picker   = new TWatchChannelPicker(_display);
@@ -3192,6 +3287,19 @@ void UITask::gotoStepsScreen() {
   _auto_off = millis() + AUTO_OFF_MILLIS;
   _next_refresh = 100;
 }
+
+#if defined(MECK_HR_MONITOR)
+void UITask::gotoHeartScreen() {
+  if (!heart_screen) return;
+  WatchHR::start();   // first call powers Bluetooth and starts the receiver; later calls do nothing
+  setCurrScreen(heart_screen);
+  if (_display != NULL && !_display->isOn()) {
+    _display->turnOn();
+  }
+  _auto_off = millis() + AUTO_OFF_MILLIS;
+  _next_refresh = 100;
+}
+#endif
 
 #if defined(MECK_WATCH_VOICE)
 void UITask::gotoVoiceScreen() {
